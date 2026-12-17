@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Timers</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Timers</h1>
+    <form id="start-form" aria-label="Start a timer">
+      <label for="name">Name</label>
+      <input id="name" name="name" type="text" required>
+      <label for="duration">Duration (seconds)</label>
+      <input id="duration" name="durationSeconds" type="number" min="1" step="1" required>
+      <button id="start" type="submit">Start timer</button>
+    </form>
+    <p id="start-error" class="error" role="alert" hidden></p>
+
+    <section aria-labelledby="timers-heading">
+      <h2 id="timers-heading">Current timers</h2>
+      <p id="list-error" class="error" role="alert" hidden></p>
+      <p id="empty-state" role="status">Loading timers…</p>
+      <ul id="timer-list"></ul>
+    </section>
+    <section aria-labelledby="chat-heading">
+      <h2 id="chat-heading">Timer chat</h2>
+      <p id="chat-help">Try “Start a tea timer for three minutes.” Chat requires a connected model.</p>
+      <ol id="chat-log" role="log" aria-label="Conversation"></ol>
+      <form id="chat-form" aria-label="Timer chat">
+        <label for="chat-message">Message</label>
+        <input id="chat-message" type="text" aria-describedby="chat-help" required>
+        <button id="chat-send" type="submit">Send</button>
+      </form>
+      <p id="chat-status" role="status" hidden></p>
+      <p id="chat-error" class="error" role="alert" hidden></p>
+    </section>
+  </main>
+</body>
+</html>
