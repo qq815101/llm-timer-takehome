@@ -22,11 +22,14 @@ The key stays on the server. Keep `.env` out of Git. Chat sends conversation tex
 
 ## How chat works
 
-`POST /api/chat` accepts `{"messages":[{"role":"user","content":"What's running?"}]}` and returns `{"reply":"..."}`. The tab keeps conversation history until reload. Reload to clear it if the request exceeds 8 KiB.
+`POST /api/chat` accepts `{"messages":[{"role":"user","content":"What's running?"}]}` and returns `{"reply":"...","actions":[...]}`. Each action is one tool call with its tool name, arguments and result, the same entry the terminal prints. The chat panel lists the actions under each reply, so you can check what really ran without relying on the model's wording. The tab keeps conversation history until reload and drops the oldest exchanges when a request would exceed the 8 KiB limit.
 
 - [src/chat.js](src/chat.js) sends the conversation and four function schemas to OpenRouter. It appends each assistant tool request and the matching result by call ID, then asks the model for its next action or final reply.
 - [src/timer-tools.js](src/timer-tools.js) checks the tool and arguments and calls the same store as the manual routes. Names are unique, so pause and cancel resolve an exact case-insensitive name to a live ID. Store errors go back to the model with a code and message.
-- Each turn allows up to six model requests, twelve tool calls and a 60-second timeout. If the provider fails after a change, chat reports the confirmed changes. It never replays the turn automatically.
+- If a name is not found, the error lists the existing timer names so the model can ask "Did you mean …?". It never acts on a different timer without confirmation.
+- The model is asked for one tool call per response, so it reads `list_timers` before choosing a target.
+- Each turn allows up to six model requests, twelve tool calls and a 60-second timeout. The turn also stops if the browser disconnects. A model request that fails with HTTP 429 or 5xx is retried once; this is safe because tools only run after a valid response. If the provider fails after a change, chat reports the confirmed changes. It never replays tool calls.
+- The server only accepts requests addressed to `127.0.0.1` or `localhost`, and rejects changes from other origins. This stops other websites (CSRF) and DNS-rebinding pages from changing timers or spending the API key.
 
 Run `node --test` or `npm test` for offline tests. They use scripted OpenRouter responses with the real HTTP server and timer store. Use the examples above to check the live model.
 

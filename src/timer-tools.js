@@ -4,8 +4,14 @@ const name = { type: 'string', minLength: 1, description: 'Exact timer name, cas
 
 function findTimer(store, name) {
   const target = name.trim().toLowerCase();
-  const timer = store.list().find((item) => item.name.toLowerCase() === target);
-  if (!timer) throw new TimerError('TIMER_NOT_FOUND', 'No timer has that name.');
+  const timers = store.list();
+  const timer = timers.find((item) => item.name.toLowerCase() === target);
+  if (!timer) {
+    // List the real names so the model can ask "Did you mean …?" instead of guessing or giving up.
+    const names = timers.map((item) => JSON.stringify(item.name)).join(', ');
+    throw new TimerError('TIMER_NOT_FOUND',
+      `No timer is named ${JSON.stringify(name.trim())}. ${names ? `Existing timers: ${names}.` : 'There are no timers.'}`);
+  }
   return timer;
 }
 
@@ -51,7 +57,8 @@ export const timerTools = tools.map(({ name, description, properties }) => ({
 function parseArguments(raw, properties) {
   let args;
   try {
-    args = JSON.parse(raw);
+    // Some models send "" instead of "{}" for tools without parameters.
+    args = typeof raw === 'string' && !raw.trim() ? {} : JSON.parse(raw);
   } catch {
     throw new TimerError('INVALID_INPUT', 'Arguments must be valid JSON.');
   }

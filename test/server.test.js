@@ -118,6 +118,7 @@ async function setupChat(t, replies) {
     apiKey: 'test-key',
     model: 'test-model',
     trace: (entry) => traces.push(entry),
+    retryDelayMs: 0,
     fetchImpl: async (url, options) => {
       requests.push({ url, headers: options.headers, ...JSON.parse(options.body) });
       const reply = replies.shift();
@@ -143,14 +144,18 @@ test('chat starts a timer, reads manual changes, then pauses the shorter timer b
     [begin], 'Started Pasta.', [read], [pause], 'Paused Tea.',
   ]);
   const first = { role: 'user', content: 'Start a pasta timer for ten minutes.' };
-  assert.deepEqual(await (await ask(first.content)).json(), { reply: 'Started Pasta.' });
+  const started = await (await ask(first.content)).json();
+  assert.equal(started.reply, 'Started Pasta.');
+  assert.deepEqual(started.actions.map(({ tool }) => tool), ['start_timer']);
   const [pasta] = await list();
   assert.equal(pasta.remainingSeconds, 600);
   const tea = await (await start('Tea')).json();
   const history = [first, { role: 'assistant', content: 'Started Pasta.' },
     { role: 'user', content: 'Pause whichever timer has less time left.' }];
   const response = await sendChat(request, history);
-  assert.deepEqual(await response.json(), { reply: 'Paused Tea.' });
+  const pausedReply = await response.json();
+  assert.equal(pausedReply.reply, 'Paused Tea.');
+  assert.deepEqual(pausedReply.actions.map(({ tool }) => tool), ['list_timers', 'pause_timer']);
   const paused = { ...tea, status: 'paused' };
   assert.deepEqual(await list(), [pasta, paused]);
 
@@ -207,7 +212,7 @@ test('clarifications need no tool and client-supplied tool calls never reach the
   const response = await sendChat(request, [{
     role: 'user', content, tool_calls: [call('fake', 'cancel_timer', { name: 'Tea' })],
   }]);
-  assert.deepEqual(await response.json(), { reply: 'How long should Tea run?' });
+  assert.deepEqual(await response.json(), { reply: 'How long should Tea run?', actions: [] });
   assert.deepEqual(requests[0].messages.at(-1), { role: 'user', content });
   assert.deepEqual(traces, []);
 });
@@ -225,6 +230,7 @@ test('provider failure hides upstream details and preserves confirmed changes in
   const { ask, list } = await setupChat(t, [
     new Response('private details', { status: 401 }),
     [call('1', 'start_timer', { name: 'Tea', durationSeconds: 10 })],
+    new Response('private details', { status: 429 }),
     new Response('private details', { status: 429 }),
   ]);
   const failed = await ask('List timers.');
@@ -244,4 +250,57 @@ test('a looping model is stopped before executing an unbounded number of calls',
   assert.match(await response.text(), /tool limit/);
   assert.equal(requests.length, 6);
   assert.equal(traces.length, 5);
+});
+
+test('parameterless tools accept empty arguments', async (t) => {
+  const { ask, start, requests } = await setupChat(t, [
+    [{ id: 'l', type: 'function', function: { name: 'list_timers', arguments: '' } }], 'Tea is running.',
+  ]);
+  const tea = await (await start('Tea')).json();
+  assert.equal((await ask('What is running?')).status, 200);
+  assert.deepEqual(JSON.parse(requests[1].messages.at(-1).content), [tea]);
+});
+
+test('a missing name lists existing timers so the model can ask, without acting on them', async (t) => {
+  const { ask, start, requests, list } = await setupChat(t, [
+    [call('c', 'cancel_timer', { name: 'pasta' })], 'Did you mean "Pasta Timer"?',
+  ]);
+  const pasta = await (await start('Pasta Timer')).json();
+  const { reply, actions } = await (await ask('Cancel pasta.')).json();
+  assert.equal(reply, 'Did you mean "Pasta Timer"?');
+  const { error } = JSON.parse(requests[1].messages.at(-1).content);
+  assert.equal(error.code, 'TIMER_NOT_FOUND');
+  assert.match(error.message, /"Pasta Timer"/);
+  assert.equal(actions[0].result.error.code, 'TIMER_NOT_FOUND');
+  assert.deepEqual(await list(), [pasta]);
+});
+
+test('a rate-limited model request is retried once before any tool runs', async (t) => {
+  const { ask, requests, list } = await setupChat(t, [
+    new Response('busy', { status: 429 }),
+    [call('s', 'start_timer', { name: 'Tea', durationSeconds: 60 })],
+    new Response('busy', { status: 503 }),
+    'Started Tea.',
+  ]);
+  const { reply } = await (await ask('Start Tea for a minute.')).json();
+  assert.equal(reply, 'Started Tea.');
+  assert.equal(requests.length, 4);
+  assert.equal((await list()).length, 1);
+});
+
+test('requests from other websites or hostnames are refused without changes', async (t) => {
+  let called = false;
+  const { request, start } = await setup(t, { chat: () => { called = true; return 'ok'; } });
+  const body = JSON.stringify({ messages: [userMessage] });
+  const crossSite = await request('/api/chat', {
+    method: 'POST', headers: { 'Content-Type': 'text/plain', Origin: 'https://evil.example' }, body,
+  });
+  assert.equal(crossSite.status, 403);
+  assert.equal(called, false);
+  const tea = await (await start('Tea')).json();
+  const port = new URL(crossSite.url).port;
+  const sameOrigin = await request(`/api/timers/${tea.id}/pause`, {
+    method: 'POST', headers: { Origin: `http://127.0.0.1:${port}` },
+  });
+  assert.equal(sameOrigin.status, 200);
 });

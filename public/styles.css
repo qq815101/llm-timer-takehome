@@ -63,6 +63,16 @@ label[for="chat-message"] { grid-area: message-label; }
 #chat-log { list-style: none; padding: 0; overflow-wrap: anywhere; }
 #chat-log:empty { margin: 0; }
 #chat-log li { white-space: pre-wrap; margin-block: .5rem; }
+#chat-log .chat-actions {
+  list-style: none;
+  margin: .25rem 0 0;
+  padding-left: .75rem;
+  border-left: 2px solid #d6deea;
+  color: #46546b;
+  font: .85rem/1.4 ui-monospace, monospace;
+  white-space: normal;
+}
+#chat-log .chat-actions li { margin-block: .15rem; }
 
 @media (max-width: 34rem) {
   form {

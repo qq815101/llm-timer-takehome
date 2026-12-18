@@ -207,11 +207,37 @@ const chatStatus = document.getElementById('chat-status');
 const chatError = document.getElementById('chat-error');
 const messages = [];
 
-function appendMessage(message) {
+const maxChatBytes = 8000; // The server rejects bodies over 8 KiB.
+
+function describeAction({ tool, arguments: args, result }) {
+  const shownArgs = typeof args === 'string' ? args : JSON.stringify(args);
+  let outcome;
+  if (result?.error) outcome = `✗ ${result.error.code}: ${result.error.message}`;
+  else if (Array.isArray(result)) outcome = `✓ ${result.length} timer${result.length === 1 ? '' : 's'}`;
+  else outcome = '✓ ok';
+  return `${tool}(${shownArgs}) → ${outcome}`;
+}
+
+function appendMessage(message, actions = []) {
   const row = createElement('li');
   row.append(createElement('strong', '', message.role === 'user' ? 'You: ' : 'Assistant: '));
   row.append(document.createTextNode(message.content));
+  if (actions.length) {
+    // Show the tool results next to the reply, so the user doesn't have to trust the model's wording.
+    const list = createElement('ul', 'chat-actions');
+    list.setAttribute('aria-label', 'Tools used');
+    for (const action of actions) list.append(createElement('li', '', describeAction(action)));
+    row.append(list);
+  }
   chatLog.append(row);
+}
+
+// Drop the oldest exchanges until the request fits, always keeping the new message.
+function fitHistory(history, latest) {
+  const size = (items) => new TextEncoder().encode(JSON.stringify({ messages: items })).length;
+  let start = 0;
+  while (start < history.length && size([...history.slice(start), latest]) > maxChatBytes) start += 2;
+  return [...history.slice(start), latest];
 }
 
 chatForm.addEventListener('submit', async (event) => {
@@ -228,14 +254,14 @@ chatForm.addEventListener('submit', async (event) => {
     const response = await api('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [...messages, userMessage] }),
+      body: JSON.stringify({ messages: fitHistory(messages, userMessage) }),
     });
-    const { reply } = await response.json();
+    const { reply, actions } = await response.json();
     if (typeof reply !== 'string' || !reply.trim()) throw new Error('The chat endpoint did not return a reply.');
     const assistantMessage = { role: 'assistant', content: reply };
     messages.push(userMessage, assistantMessage);
     appendMessage(userMessage);
-    appendMessage(assistantMessage);
+    appendMessage(assistantMessage, Array.isArray(actions) ? actions : []);
     chatInput.value = '';
     refreshTimers();
   } catch (error) {
